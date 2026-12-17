@@ -2,7 +2,9 @@
 /**
  * epubcreator.js — Node CLI untuk kompilasi direktori ke EPUB
  *
- * Versi: 4.2.0
+ * Versi: 4.3.0
+ *   - New: config.txt "key = value" + multi-line --- blocks (legacy ":" tetap didukung)
+ *   - Bugfix: paragraf sinopsis tidak lagi hilang; "#" di tengah nilai tidak memotong
  *   - Security: import zip-slip guard, symlink cycle protection, ord.txt path guard
  *   - Bugfix: parseConfig "#" in value, epubcheck detection, Termux debug warning
  *   - New: stats, preview (HTTP server + epub.js), incremental convertch
@@ -42,7 +44,7 @@
  *   --dry-run, -n    tampilkan rencana tanpa menulis file
  */
 
-const VERSION = '4.2.0';
+const VERSION = '4.3.0';
 
 const fs = require('fs');
 const path = require('path');
@@ -294,6 +296,12 @@ const MESSAGES = {
 
   // sanitize
   sanitize_missing: 'sanitize-html not installed; using minimal fallback. Install with: npm install sanitize-html',
+  config_stray_fence: 'config.txt line {line}: stray "---" (closing fence without opener). Indent it to keep it literal, or remove it.',
+  config_unclosed_fence: 'config.txt line {line}: unclosed "---" block for "{key}". Add a closing "---" at column 0.',
+  config_unknown_key: 'config.txt line {line}: unknown key "{key}"{hint}',
+  config_duplicate_key: 'config.txt line {line}: duplicate key "{key}", last value wins',
+  config_ignored_line: 'config.txt line {line}: ignored line without "key = value": {text}',
+  config_safe_parse: 'config.txt: {error}',
 };
 
 // ─── Variabel global ──────────────────────────────────────────────────
@@ -1463,7 +1471,11 @@ function getChapterKey(relXhtmlPath) {
 function safeParseConfig() {
   const p = path.join(process.cwd(), 'config.txt');
   if (!fs.existsSync(p)) return null;
-  try { return parseConfig(p); } catch (_) { return null; }
+  try { return parseConfig(p); }
+  catch (err) {
+    logI18n('config_safe_parse', { error: err.message }, 'warn');
+    return null;
+  }
 }
 
 // ─── img2xhtml command ────────────────────────────────────────────────
@@ -2029,55 +2041,79 @@ function buildTextbookConfigTemplate() {
   return `# ============================================================
 #  BOOK METADATA - edit values below as needed
 # ============================================================
+# Format: key = value   (legacy "key: value" still supported)
+# Comments: full-line only, starting with #
+# Inline # is part of the value, not a comment.
+#
+# Multi-line values (e.g. synopsis) use --- fences:
+#   description = ---
+#   First paragraph.
+#
+#   Second paragraph.
+#   ---
+# Rules:
+#   - Opening --- goes right after "key ="
+#   - Closing --- must be at column 0 (no indent)
+#   - Blank lines inside = paragraph breaks (kept)
+#   - To keep a literal --- line inside, indent it
+#   - Literal single-line "---" value: wrap in quotes
+# ============================================================
 
 # Book type: textbook | comic | manga
-type: textbook
+type = textbook
 
 # Main title (required)
-title: Book Title
+title = Book Title
 
 # Subtitle (optional)
-subtitle: Subtitle
+subtitle = Subtitle
 
 # Volume (optional)
-volume: Vol. 1
+volume = Vol. 1
 
 # Author (required)
-author: Author Name
+author = Author Name
 
 # Language (default: en)
-language: en
+language = en
 
 # Unique identifier (URN or ISBN), leave empty for auto
-identifier: 
+identifier =
 
 # Publish date (YYYY-MM-DD), leave empty for today
-date: 
+date =
 
 # Publisher (optional)
-publisher: 
+publisher =
 
 # Description / synopsis (optional)
-description: Short description of the book.
+description = Short description of the book.
 
+# Multi-line synopsis example (uncomment to use):
+# description = ---
+# First paragraph of the synopsis.
+#
+# Second paragraph of the synopsis.
+# ---
 # Subjects / categories, comma separated
-subjects: Fiction, Adventure
+subjects = Fiction, Adventure
 
 # Series name (optional)
-series_name: 
+series_name =
 
 # Series number (optional)
-series_number: 
+series_number =
 
 # Additional contributors: name|role, name|role, ...
 # Roles: aut (author), edt (editor), ill (illustrator), etc.
-contributors: 
+contributors =
 
 # Extra titles (optional), comma separated
-extra_titles: 
+extra_titles =
 
 # ============================================================
 #  DOCX -> MARKDOWN CONVERSION (optional)
+#  Keep this section at the bottom of the file.
 # ============================================================
 # [docx-mapping]
 # heading1 = 24
@@ -2107,63 +2143,73 @@ function buildComicConfigTemplate(type, direction) {
   return `# ============================================================
 #  BOOK METADATA - edit values below as needed
 # ============================================================
+# Format: key = value   (legacy "key: value" still supported)
+# Comments: full-line only, starting with #
+# Multi-line values use --- fences (closing --- at column 0).
+# See "help" for the full config format reference.
+# ============================================================
 
 # Book type: textbook | comic | manga
-type: ${type}
+type = ${type}
 
 # Reading direction: ltr | rtl
-reading_direction: ${direction}
+reading_direction = ${direction}
 
 # Spread behavior: auto | none | landscape | both
-spread: auto
+spread = auto
 
 # Image fit mode: contain | cover | width | height | none
-fit_mode: contain
+fit_mode = contain
 
 # Custom CSS (optional). Leave empty to auto-detect from EPUB/styles/
-custom_css: 
+custom_css =
 
 # Main title (required)
-title: Comic Title
+title = Comic Title
 
 # Subtitle (optional)
-subtitle: 
+subtitle =
 
 # Volume (optional)
-volume: 
+volume =
 
 # Author (required)
-author: Author Name
+author = Author Name
 
 # Language (default: en)
-language: en
+language = en
 
 # Unique identifier, leave empty for auto
-identifier: 
+identifier =
 
 # Publish date (YYYY-MM-DD)
-date: 
+date =
 
 # Publisher (optional)
-publisher: 
+publisher =
 
-# Description / synopsis (optional)
-description: 
+# Description / synopsis (optional). Multi-line example:
+# description = ---
+# First paragraph of the synopsis.
+#
+# Second paragraph of the synopsis.
+# ---
+description =
 
 # Subjects / categories, comma separated
-subjects: 
+subjects =
 
 # Series name (optional)
-series_name: 
+series_name =
 
 # Series number (optional)
-series_number: 
+series_number =
 
 # Additional contributors: name|role, name|role
-contributors: 
+contributors =
 
 # Extra titles (optional)
-extra_titles: 
+extra_titles =
 
 # ============================================================
 #  DIRECTORY STRUCTURE (comic/manga):
@@ -3288,23 +3334,101 @@ async function cmdDebugComic(archiver, type) {
 }
 
 // ─── parseConfig ──────────────────────────────────────────────────────
+const CONFIG_KNOWN_KEYS = [
+  'type', 'reading_direction', 'spread', 'fit_mode', 'custom_css',
+  'title', 'subtitle', 'volume', 'author', 'language', 'identifier',
+  'date', 'publisher', 'description', 'subjects', 'series_name',
+  'series_number', 'contributors', 'extra_titles',
+];
+
+function suggestConfigKey(key) {
+  const lower = String(key).toLowerCase();
+  let best = null, bestDist = Infinity;
+  for (const k of CONFIG_KNOWN_KEYS) {
+    const d = levenshtein(lower, k);
+    if (d < bestDist) { bestDist = d; best = k; }
+  }
+  return (best && bestDist <= 2) ? best : null;
+}
+
 function parseConfig(configPath) {
-  const content = fs.readFileSync(configPath, 'utf8');
-  const lines = content.split('\n');
+  const raw = fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
+  const lines = raw.split(/\r?\n/);
   const config = {};
-  for (const line of lines) {
+  let inSection = false;
+  let fence = null;
+
+  const assign = (key, value, lineNum) => {
+    if (!value) return;
+    if (Object.prototype.hasOwnProperty.call(config, key)) {
+      logI18n('config_duplicate_key', { line: lineNum, key }, 'warn');
+    }
+    config[key] = value;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNum = i + 1;
+
+    // Di dalam blok ---: semua literal sampai penutup kolom 0
+    if (fence) {
+      if (line === '---') {
+        const value = fence.lines.join('\n')
+          .replace(/^(?:[ \t]*\n)+/, '')
+          .replace(/(?:\n[ \t]*)+$/, '');
+        assign(fence.key, value, fence.startLine);
+        fence = null;
+      } else {
+        fence.lines.push(line);
+      }
+      continue;
+    }
+
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
-    const idx = trimmed.indexOf(':');
-    if (idx === -1) continue;
-    const key = trimmed.slice(0, idx).trim();
-    let value = trimmed.slice(idx + 1).trim();
-    // Strip trailing comment only if preceded by space and not quoted
-    if (!value.includes('"') && !value.includes("'")) {
-      const commentMatch = value.match(/^(.*?)\s+#/);
-      if (commentMatch) value = commentMatch[1].trim();
+
+    // [section] (mis. [docx-mapping]) ditangani readDocxMapping, skip di sini
+    if (/^\[.*\]$/.test(trimmed)) { inSection = true; continue; }
+    if (inSection) continue;
+
+    if (line === '---') {
+      throw new Error(t('config_stray_fence', { line: lineNum }));
     }
-    if (key && value) config[key] = value;
+
+    // Split di delimiter pertama: '=' (baru) atau ':' (legacy)
+    const m = trimmed.match(/^([^=:]+)[=:]/);
+    if (!m) {
+      logI18n('config_ignored_line', { line: lineNum, text: trimmed.slice(0, 60) }, 'warn');
+      continue;
+    }
+    const key = m[1].trim();
+    const value = trimmed.slice(m[0].length).trim();
+    if (!key) continue;
+
+    if (!CONFIG_KNOWN_KEYS.includes(key)) {
+      const sug = suggestConfigKey(key);
+      const hint = sug ? ` (maybe "${sug}"?)` : '';
+      logI18n('config_unknown_key', { line: lineNum, key, hint }, 'warn');
+    }
+
+    // Pembuka blok multi-line
+    if (value === '---') {
+      fence = { key, startLine: lineNum, lines: [] };
+      continue;
+    }
+
+    // Strip quote pasangan yang mengapit (tanpa escape processing)
+    let finalValue = value;
+    if (finalValue.length >= 2 &&
+        ((finalValue[0] === '"' && finalValue[finalValue.length - 1] === '"') ||
+         (finalValue[0] === "'" && finalValue[finalValue.length - 1] === "'"))) {
+      finalValue = finalValue.slice(1, -1);
+    }
+    assign(key, finalValue, lineNum);
+  }
+
+  if (fence) {
+    throw new Error(t('config_unclosed_fence', { line: fence.startLine, key: fence.key }));
   }
 
   if (config.contributors) {
@@ -3316,16 +3440,12 @@ function parseConfig(configPath) {
   } else {
     config.contributors = [];
   }
-
   if (config.extra_titles) config.extra_titles = config.extra_titles.split(',').map(s => s.trim()).filter(Boolean);
   else config.extra_titles = [];
-
   if (config.subjects) config.subjects = config.subjects.split(',').map(s => s.trim()).filter(Boolean);
   else config.subjects = [];
-
   config.type = (config.type || 'textbook').toLowerCase();
   if (!VALID_TYPES.includes(config.type)) config.type = 'textbook';
-
   return config;
 }
 
@@ -4187,27 +4307,40 @@ async function cmdImport(argv) {
   closeRL();
 }
 
+function formatConfigValue(value) {
+  const str = String(value == null ? '' : value);
+  if (!str) return '';
+  if (/\r?\n/.test(str)) {
+    const body = str.split(/\r?\n/).map(l => (l === '---' ? ' ' + l : l)).join('\n');
+    return '---\n' + body + '\n---';
+  }
+  const quotedPair = str.length >= 2 &&
+    ((str[0] === '"' && str[str.length - 1] === '"') ||
+     (str[0] === "'" && str[str.length - 1] === "'"));
+  if (str === '---' || str !== str.trim() || quotedPair) return '"' + str + '"';
+  return str;
+}
+
 function buildImportTextbookConfig(d) {
   return `# ============================================================
 #  BOOK METADATA - imported
 # ============================================================
 
-type: textbook
-
-title: ${d.mainTitle}
-subtitle: 
-volume: 
-author: ${d.author}
-language: ${d.lang}
-identifier: ${d.identifier}
-date: ${d.date}
-publisher: ${d.publisher}
-description: ${d.description}
-subjects: ${d.subjects.join(', ')}
-series_name: ${d.seriesName}
-series_number: ${d.seriesNumber}
-contributors: ${d.contributors.map(cc => `${cc.name}|${cc.role}`).join(', ')}
-extra_titles: ${d.extraTitles.join(', ')}
+type = textbook
+title = ${formatConfigValue(d.mainTitle)}
+subtitle =
+volume =
+author = ${formatConfigValue(d.author)}
+language = ${formatConfigValue(d.lang)}
+identifier = ${formatConfigValue(d.identifier)}
+date = ${formatConfigValue(d.date)}
+publisher = ${formatConfigValue(d.publisher)}
+description = ${formatConfigValue(d.description)}
+subjects = ${formatConfigValue(d.subjects.join(', '))}
+series_name = ${formatConfigValue(d.seriesName)}
+series_number = ${formatConfigValue(d.seriesNumber)}
+contributors = ${formatConfigValue(d.contributors.map(cc => `${cc.name}|${cc.role}`).join(', '))}
+extra_titles = ${formatConfigValue(d.extraTitles.join(', '))}
 
 # ============================================================
 #  DOCX -> MARKDOWN CONVERSION (optional)
@@ -4224,26 +4357,25 @@ function buildImportComicConfig(d) {
 #  BOOK METADATA - imported
 # ============================================================
 
-type: ${d.type}
-reading_direction: ${d.direction}
-spread: ${d.spread}
-fit_mode: contain
-custom_css: 
-
-title: ${d.mainTitle}
-subtitle: 
-volume: 
-author: ${d.author}
-language: ${d.lang}
-identifier: ${d.identifier}
-date: ${d.date}
-publisher: ${d.publisher}
-description: ${d.description}
-subjects: ${d.subjects.join(', ')}
-series_name: ${d.seriesName}
-series_number: ${d.seriesNumber}
-contributors: ${d.contributors.map(cc => `${cc.name}|${cc.role}`).join(', ')}
-extra_titles: ${d.extraTitles.join(', ')}
+type = ${d.type}
+reading_direction = ${d.direction}
+spread = ${d.spread}
+fit_mode = contain
+custom_css =
+title = ${formatConfigValue(d.mainTitle)}
+subtitle =
+volume =
+author = ${formatConfigValue(d.author)}
+language = ${formatConfigValue(d.lang)}
+identifier = ${formatConfigValue(d.identifier)}
+date = ${formatConfigValue(d.date)}
+publisher = ${formatConfigValue(d.publisher)}
+description = ${formatConfigValue(d.description)}
+subjects = ${formatConfigValue(d.subjects.join(', '))}
+series_name = ${formatConfigValue(d.seriesName)}
+series_number = ${formatConfigValue(d.seriesNumber)}
+contributors = ${formatConfigValue(d.contributors.map(cc => `${cc.name}|${cc.role}`).join(', '))}
+extra_titles = ${formatConfigValue(d.extraTitles.join(', '))}
 
 # ============================================================
 #  NOTES:
@@ -4982,9 +5114,21 @@ Global flags (available for any command):
   --json           Emit JSON result to stdout (suppresses non-error logs)
   --dry-run, -n    Show what would be done without writing files
 
+Config format (config.txt):
+  key = value              Preferred form. Legacy "key: value" still works.
+  # comment                Full-line comments only. Inline # is literal.
+  description = ---        Start a multi-line block (works for any key).
+  ...paragraphs...
+  ---                      Closing fence MUST be at column 0 (no indent).
+  Blank lines inside a block are preserved as paragraph breaks.
+  A --- line inside a block must be indented to stay literal.
+  Wrap a value in quotes to keep edge spaces or a literal "---".
+  Unclosed blocks and stray --- lines are hard errors (with line number).
+  [docx-mapping] section: keep at the bottom; parsed separately.
+
 Directory structure (textbook):
   ./
-  |-- config.txt          <- book metadata (required), type: textbook
+  |-- config.txt          <- book metadata (required), type = textbook
   |-- ord.txt             <- chapter order list (optional)
   |-- Docs/               <- source .docx files (for docx2md)
   |-- Markdowns/          <- source .md files (for convertch)
@@ -4998,7 +5142,7 @@ Directory structure (textbook):
 
 Directory structure (comic/manga):
   ./
-  |-- config.txt          <- type: comic | manga, reading_direction: ltr | rtl
+  |-- config.txt          <- type = comic | manga, reading_direction = ltr | rtl
   |-- ord.txt             <- optional: ordered list with * / ! / | alt
   |-- EPUB/
   |   |-- images/
